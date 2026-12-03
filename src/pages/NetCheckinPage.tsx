@@ -1,11 +1,11 @@
 /**
  * 全网签到页：把 WorkBuddy 以外的 AI 平台每日福利收进控制台统一代领。
  *
- * 分工：WorkBuddy 账号自己的领取在「WorkBuddy 管理 → WorkBuddy 设置」（官方
+ * 分工：WorkBuddy 账号自己的领取在「workbyddy → WorkBuddy 设置」（官方
  * 接口 + 成长中心）；这里管第三方平台——网页类用内置浏览器代操作，桌面类
  * 通过调试端口临时接管客户端。
  *
- * 版式（2026-11-05 二次改版，对齐「WorkBuddy 管理」的交互）：
+ * 版式（2026-11-05 二次改版，对齐「workbyddy」的交互）：
  * - **页签视图（默认）**：顶部一排平台页签（总览 + 每平台一个 + 羊毛情报压轴），
  *   点页签切平台，每个平台的详情独立成页（积分、14 天矩阵、该平台全部记录）；
  * - **列表视图**：原来的「领取清单」一行一条；
@@ -41,6 +41,7 @@ import {
 import { get, post } from '../lib/api';
 import { fmtDateTime, fmtRelative } from '../lib/format';
 import NetPlatformDetail from './NetPlatformDetail';
+import ZCodePage, { type ZCodeTab } from './ZCodePage';
 import {
   type LoginStatus,
   type LogRow,
@@ -56,10 +57,26 @@ import {
   statusTextCls,
 } from '../lib/netcheckin';
 
-/** 从地址栏 hash 解析平台子页面：#netcheckin/<id> → <id> */
+const ZC_TABS: ZCodeTab[] = ['accounts', 'stats', 'quota', 'proxy', 'zsettings'];
+
+/** zcode 子页签：从 #netcheckin/zcode/<子页签> 或旧地址 #zcode/<子页签> 读取 */
+function parseZcTab(): ZCodeTab {
+  const h = location.hash.replace(/^#\/?/, '');
+  const sub = h.startsWith('netcheckin/zcode/')
+    ? h.slice('netcheckin/zcode/'.length)
+    : h.startsWith('zcode/')
+      ? h.slice('zcode/'.length)
+      : '';
+  return ZC_TABS.includes(sub as ZCodeTab) ? (sub as ZCodeTab) : 'accounts';
+}
+
+/** 从地址栏 hash 解析平台子页面：#netcheckin/<id> → <id>；旧地址 #zcode/<子页签> → zcode */
 function parseSubId(): string | null {
   const h = location.hash.replace(/^#\/?/, '');
+  if (h.startsWith('netcheckin/zcode')) return 'zcode';
   if (h.startsWith('netcheckin/')) return decodeURIComponent(h.slice('netcheckin/'.length)) || null;
+  // zcode 曾是全站顶级页签，现归入本页；老书签/历史链接仍然可用
+  if (h === 'zcode' || h.startsWith('zcode/')) return 'zcode';
   return null;
 }
 
@@ -117,7 +134,7 @@ function PlatformRow({
       <div className="flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-zinc-50/70">
         {/* 头像块：点它进平台页签 */}
         <button onClick={() => onOpen(p.id)} title={`查看 ${p.name} 的详情`} className="shrink-0 outline-none">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-[15px] font-semibold ${avatarCls(p.id)} transition-transform active:scale-95`}>
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-[15px] font-semibold ${avatarCls(p.id)}`}>
             {p.name.slice(0, 1)}
           </div>
         </button>
@@ -204,7 +221,7 @@ function PlatformRow({
               target="_blank"
               rel="noreferrer"
               title={p.kind === 'client' ? `前往 ${p.name} 的下载页` : `打开 ${p.name} 的官网（含登录入口）`}
-              className="inline-flex h-6 items-center gap-1 rounded-xl bg-white px-2 text-[11px] text-zinc-700 border border-zinc-200 shadow-sm shadow-zinc-900/5 transition-all duration-150 hover:bg-zinc-50 hover:border-zinc-300 active:scale-[0.98]"
+              className="inline-flex h-6 items-center gap-1 rounded-xl bg-white px-2 text-[11px] text-zinc-700 border border-zinc-200 shadow-sm shadow-zinc-900/5 transition-all duration-150 hover:bg-zinc-50 hover:border-zinc-300"
             >
               <IconExternalLink className="w-3 h-3" />
               {p.kind === 'client' ? '下载' : '官网'}
@@ -492,7 +509,7 @@ function ManualSection({ platforms }: { platforms: NetState['manualPlatforms'] }
                 target="_blank"
                 rel="noreferrer"
                 title={`打开 ${m.name} 官网`}
-                className="inline-flex h-6 items-center gap-1 rounded-xl bg-white px-2 text-[11px] text-zinc-700 border border-zinc-200 shadow-sm shadow-zinc-900/5 transition-all duration-150 hover:bg-zinc-50 hover:border-zinc-300 active:scale-[0.98] shrink-0"
+                className="inline-flex h-6 items-center gap-1 rounded-xl bg-white px-2 text-[11px] text-zinc-700 border border-zinc-200 shadow-sm shadow-zinc-900/5 transition-all duration-150 hover:bg-zinc-50 hover:border-zinc-300 shrink-0"
               >
                 <IconExternalLink className="w-3 h-3" />
                 官网
@@ -511,6 +528,8 @@ export default function NetCheckinPage() {
   const toast = useToast();
   const [view, setView] = useState<ViewMode>(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'tab'));
   const [activeTab, setActiveTab] = useState<string>(() => parseSubId() || loadSavedTab());
+  /** zcode 页签内部的子页签：账号切换 / Token 统计 / 额度 / 反向代理 / 设置 */
+  const [zcTab, setZcTab] = useState<ZCodeTab>(parseZcTab);
   /** 访问过的平台页签保持挂载（仅隐藏），切换不重新拉数据 */
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([parseSubId() || loadSavedTab()].filter(Boolean) as string[]));
   const [state, setState] = useState<NetState | null>(null);
@@ -587,6 +606,7 @@ export default function NetCheckinPage() {
       if (sub) {
         setView('tab');
         switchTab(sub);
+        if (sub === 'zcode') setZcTab(parseZcTab());
       } else {
         switchTab('overview');
       }
@@ -832,7 +852,7 @@ export default function NetCheckinPage() {
 
   return (
     <div className="space-y-6">
-      {/* 顶部工具卡：视图切换 + 页签条 + 全局操作（对齐 WorkBuddy 管理的顶栏） */}
+      {/* 顶部工具卡：视图切换 + 页签条 + 全局操作（对齐 workbyddy 的顶栏） */}
       <Card className="p-3.5 flex flex-wrap items-center gap-x-4 gap-y-3">
         <Segmented<ViewMode>
           value={view}
@@ -899,6 +919,21 @@ export default function NetCheckinPage() {
                 />
               </button>
             ))}
+            {/* zcode 管理：原本是独立顶级页签，现归入全网签到；账号/额度/代理/设置都在这里 */}
+            <button
+              onClick={() => {
+                openPlatform('zcode');
+                setZcTab('accounts');
+                if (parseSubId() !== 'zcode') location.hash = 'netcheckin/zcode';
+              }}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs transition-all duration-150 ${
+                activeTab === 'zcode' ? 'bg-indigo-50 text-indigo-700 font-medium' : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800'
+              }`}
+              title="zcode 管理：账号切换 · Token/额度统计 · 反向代理 · ZCode 设置"
+            >
+              <span className="w-4 h-4 rounded flex items-center justify-center text-[10px] font-semibold bg-sky-100 text-sky-600">Z</span>
+              <span>zcode</span>
+            </button>
             {/* 羊毛情报压轴：代领不了、只能自己动手的平台清单，固定在页签条最后。
                 hash 用 netcheckin/manual：与平台页签同一套路，点完不会被 hashchange 弹回总览 */}
             {state.manualPlatforms.length > 0 && (
@@ -1069,6 +1104,13 @@ export default function NetCheckinPage() {
             <ManualSection platforms={state.manualPlatforms} />
           </div>
 
+          {/* zcode 页签：原本是全站顶级入口，现归入全网签到；子页签切换不丢状态 */}
+          {visitedTabs.has('zcode') && (
+            <div className={activeTab === 'zcode' ? '' : 'hidden'}>
+              <ZCodePage tab={zcTab} onTabChange={setZcTab} />
+            </div>
+          )}
+
           {/* 平台页签：访问过的保持挂载，切换不丢状态 */}
           {sorted.map((p) =>
             visitedTabs.has(p.id) ? (
@@ -1169,6 +1211,18 @@ export default function NetCheckinPage() {
           )}
 
           <ManualSection platforms={state.manualPlatforms} />
+
+          {/* zcode 管理入口：列表视图下也能进（页签条只在平台页签视图显示） */}
+          <Card className="p-4 flex flex-wrap items-center gap-3">
+            <span className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-semibold bg-sky-100 text-sky-600 shrink-0">Z</span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-zinc-800">zcode 管理</div>
+              <div className="text-xs text-zinc-400 mt-0.5">账号切换 · Token/额度统计 · 反向代理 · ZCode 设置</div>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => openPlatform('zcode')}>
+              打开
+            </Button>
+          </Card>
         </div>
       )}
     </div>
